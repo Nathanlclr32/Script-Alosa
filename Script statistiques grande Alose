@@ -1,0 +1,131 @@
+# 3.1.2.	Stratégie d’extrapolation pour l’estimation du nombre de géniteurs #
+
+ ## Test de Kolmogorov-Smirnov entre la courbe de Cassou-Leins et la courbe de 2025 ## 
+
+library(readxl)
+data <- read_excel("data_KS1.xlsx")
+str(data)
+head(data)
+
+ks.test(data$CL,data$"2025")
+
+ ## Test de Kolmogorov-Smirnov entre les deux périodes d'activité ##
+
+library(readxl)
+data <- read_excel("data_KS.xlsx")
+str(data)
+head(data)
+
+ks.test(data$Periode_1,data$Periode_2)
+
+# 3.4.1.	Evolution des paramètres environnementaux #
+
+ ## ACP ##
+
+library(readxl)
+data <- read_excel("data_ACP.xlsx")
+data
+library(ade4)
+table.value(data,csize=0.8,clabel.row = 0.8,clegend = 0.5,grid=1)
+
+windows()
+pca<-dudi.pca(data,center=TRUE, scale=TRUE, scannf = FALSE, nf=2)
+pca
+
+library(explor)
+explor(pca)
+screeplot(pca, main = "Screeplot - Valeurs propres")
+inertia.dudi(pca)
+test<-testdim(pca,nrepet=999,alpha=0.05) 
+test$nb.cor 
+
+# Visualisation de l'ACP avec graphs de type ggplot2
+library(factoextra)
+# Valeurs propres
+eig.val <- get_eigenvalue(pca)
+eig.val
+fviz_eig(pca)
+
+fviz_pca_var(pca,
+             xax=1, yax=2,
+             col.var = "contrib",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+             repousser = TRUE     
+)
+# Résultats des variables avec facto extra
+res.var <- get_pca_var(pca)
+res.var$contrib 
+
+ ## Spearman ##
+
+library(dplyr)
+library(ggcorrplot)
+
+vars <- c("Nb_geniteurs", "Nb_passages", "TMJ", "QMJ")
+data_num <- data %>% select(all_of(vars)) %>% 
+  mutate(across(everything(), as.numeric))  
+R_spear <- cor(data_num, method = "spearman", use = "pairwise.complete.obs")
+
+cor_pmat_spearman <- function(x) {
+  pmat <- matrix(NA_real_, ncol = ncol(x), nrow = ncol(x))
+  colnames(pmat) <- rownames(pmat) <- colnames(x)
+  for (i in seq_len(ncol(x))) {
+    for (j in seq_len(ncol(x))) {
+      tt <- suppressWarnings(cor.test(x[[i]], x[[j]],
+                                      method = "spearman",
+                                      exact  = FALSE))  # exact=FALSE: plus robuste sur n moyen/grand
+      pmat[i, j] <- tt$p.value
+    }
+  }
+  pmat
+}
+P_spear <- cor_pmat_spearman(data_num)
+
+my_cols <- c("#B2182B", "white", "#1A9850")  # rouge -> blanc -> vert
+
+ggcorrplot(R_spear,
+           method   = "square",     
+           type     = "lower",    
+           hc.order = TRUE,         
+           lab      = TRUE,        
+           lab_size = 3,
+           colors   = my_cols,
+           p.mat    = P_spear,     
+           sig.level = 0.05,      
+           outline.col = "grey90",
+           ggtheme  = ggplot2::theme_minimal()) 
+
+# Matrice de corrélation
+to_tidy <- function(R, P) {
+  cn <- colnames(R)
+  out <- expand.grid(var1 = cn, var2 = cn, stringsAsFactors = FALSE)
+  out$rho    <- as.vector(R)
+  out$p_value <- as.vector(P)
+
+  out <- out[out$var1 != out$var2, ]
+  out <- out %>% 
+    rowwise() %>% 
+    mutate(pair = paste(sort(c(var1, var2)), collapse = " ~ ")) %>% 
+    ungroup() %>% 
+    group_by(pair) %>% 
+    summarise(rho = first(rho), p_value = first(p_value), .groups = "drop") %>% 
+    arrange(desc(abs(rho)))
+  
+  out <- out %>%
+    mutate(signif = case_when(
+      p_value <= 0.001 ~ "***",
+      p_value <= 0.01  ~ "**",
+      p_value <= 0.05  ~ "*",
+      TRUE             ~ ""
+    ))
+  
+  out$rho <- round(out$rho, 3)
+  out$p_value <- signif(out$p_value, 3)
+  
+  return(out)
+}
+
+corr_table <- to_tidy(R_spear, P_spear)
+
+cat("\nMatrice des corrélations (Spearman) avec p-values et significativité :\n")
+print(corr_table, n = Inf)
